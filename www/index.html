@@ -45,8 +45,12 @@ input[type=range]{width:100%;accent-color:var(--hi);height:32px}
 
 /* ---------- Recorder ---------- */
 #rec{background:#000}
-#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-#cam.mirror{transform:scaleX(-1)}
+#cam,#crop{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+#cam.mirror,#crop.mirror{transform:scaleX(-1)}
+#crop{display:none}
+#grid{position:absolute;pointer-events:none;display:none;--g:rgba(255,255,255,.38);
+  background:linear-gradient(90deg,transparent calc(33.33% - 1px),var(--g) 0 calc(33.33% + 0px),transparent 0 calc(66.66% - 1px),var(--g) 0 66.66%,transparent 0),
+  linear-gradient(180deg,transparent calc(33.33% - 1px),var(--g) 0 33.33%,transparent 0 calc(66.66% - 1px),var(--g) 0 66.66%,transparent 0)}
 #box{position:absolute;left:0;right:0;top:0;overflow:hidden;padding-top:var(--st);
   background:linear-gradient(rgba(0,0,0,.72),rgba(0,0,0,.6) 85%,rgba(0,0,0,0));touch-action:none}
 #txt{padding:12px 22px 60vh;font-weight:600;line-height:1.35;white-space:pre-wrap;will-change:transform;text-shadow:0 1px 3px #000}
@@ -116,11 +120,19 @@ input[type=range]{width:100%;accent-color:var(--hi);height:32px}
       <div class="seg" id="camSeg"><button data-v="user">Front</button><button data-v="environment">Back</button></div>
     </div>
     <div class="set">
+      <label>Video shape</label>
+      <div class="seg" id="fSeg"><button data-v="portrait">Portrait 9:16</button><button data-v="landscape">Wide 16:9</button></div>
+    </div>
+    <div class="set">
       <label>Quality</label>
       <div class="seg" id="qSeg"><button data-v="720">720p</button><button data-v="1080">1080p</button></div>
     </div>
     <div class="set">
       <div class="tog"><label for="cd" style="color:var(--ink);font-size:15px">3-sec countdown</label><input id="cd" type="checkbox"></div>
+      <div class="tog"><label for="auto" style="color:var(--ink);font-size:15px">Stop at script end</label><input id="auto" type="checkbox"></div>
+    </div>
+    <div class="set">
+      <div class="tog"><label for="gridT" style="color:var(--ink);font-size:15px">Framing grid</label><input id="gridT" type="checkbox"></div>
       <div class="tog"><label for="flip" style="color:var(--ink);font-size:15px">Mirror text (rig)</label><input id="flip" type="checkbox"></div>
     </div>
   </div>
@@ -131,6 +143,8 @@ input[type=range]{width:100%;accent-color:var(--hi);height:32px}
 <!-- ======== Recorder ======== -->
 <section id="rec" class="view">
   <video id="cam" playsinline autoplay muted></video>
+  <canvas id="crop"></canvas>
+  <div id="grid"></div>
   <div id="box"><div id="txt"></div><div id="mark"></div><span id="paused">Paused · tap to scroll</span></div>
   <div id="count"></div>
   <div id="time">00:00</div>
@@ -165,7 +179,7 @@ const $ = id => document.getElementById(id);
 const SAMPLE = "Hi everyone, and welcome.\n\nToday I want to walk you through three ideas that changed how our team works.\n\nFirst, start with the customer problem, not the technology.\n\nSecond, ship something small every week, and learn from it.\n\nThird, measure what matters, and ignore the rest.\n\nLet's take each one in turn.\n\n(Sample script — replace it with your own.)";
 
 // ---------- settings ----------
-const DEF = {script: SAMPLE, size: 36, speed: 45, hgt: 40, facing: "user", q: "1080", cd: true, flip: false};
+const DEF = {script: SAMPLE, size: 36, speed: 45, hgt: 40, facing: "user", q: "1080", cd: true, flip: false, fmt: "portrait", auto: true, grid: true};
 let S = {...DEF};
 try { Object.assign(S, JSON.parse(localStorage.getItem("tp.v1") || "{}")); } catch (e) {}
 const save = () => { try { localStorage.setItem("tp.v1", JSON.stringify(S)); } catch (e) {} };
@@ -189,7 +203,11 @@ function seg(el, key) {
   el.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; S[key] = b.dataset.v; save(); paint(); });
   paint();
 }
-seg($("camSeg"), "facing"); seg($("qSeg"), "q");
+seg($("camSeg"), "facing"); seg($("qSeg"), "q"); seg($("fSeg"), "fmt");
+const auto = $("auto"), gridT = $("gridT");
+auto.checked = S.auto; gridT.checked = S.grid;
+auto.addEventListener("change", () => { S.auto = auto.checked; save(); });
+gridT.addEventListener("change", () => { S.grid = gridT.checked; save(); });
 script.addEventListener("input", () => { S.script = script.value; save(); wordCount(); });
 size.addEventListener("input", () => { S.size = +size.value; save(); labels(); });
 speed.addEventListener("input", () => { S.speed = +speed.value; save(); labels(); });
@@ -283,18 +301,69 @@ let stream = null, wake = null;
 
 async function startCam() {
   stopCam();
-  const hi = S.q === "1080";
-  const portrait = innerHeight > innerWidth;
-  const W = hi ? 1920 : 1280, H = hi ? 1080 : 720;
+  const hi = S.q === "1080", tall = S.fmt === "portrait";
+  const L = hi ? 1920 : 1280, Sh = hi ? 1080 : 720;
+  const W = tall ? Sh : L, H = tall ? L : Sh;
   stream = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: S.facing, width: { ideal: portrait ? H : W }, height: { ideal: portrait ? W : H }, frameRate: { ideal: 30 } },
+    video: { facingMode: S.facing, width: { ideal: W }, height: { ideal: H }, aspectRatio: { ideal: W / H }, frameRate: { ideal: 30 } },
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
   });
   cam.srcObject = stream;
   cam.classList.toggle("mirror", S.facing === "user");
   try { await cam.play(); } catch (e) {}
+  if (!cam.videoWidth) await new Promise(r => { cam.onloadedmetadata = r; setTimeout(r, 1500); });
+  setupFrame();
 }
-function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
+function stopCam() { stopCrop(); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; recStream = null; }
+
+// ---------- exact frame: what you see is what gets recorded ----------
+// Many Android phones hand the browser a wide picture even when held upright.
+// When the camera's shape doesn't match the chosen shape, crop the centre live on a canvas and record that.
+const crop = $("crop"), cctx = crop.getContext("2d"), grid = $("grid");
+let recStream = null, cropTrack = null, cropCb = 0, frameW = 0, frameH = 0;
+function stopCrop() {
+  if (cropCb) { if (cam.cancelVideoFrameCallback) { try { cam.cancelVideoFrameCallback(cropCb); } catch (e) {} } cancelAnimationFrame(cropCb); }
+  cropCb = 0;
+  if (cropTrack) cropTrack.stop();
+  cropTrack = null;
+}
+function setupFrame() {
+  if (rec && rec.state === "recording") return;
+  const vw = cam.videoWidth, vh = cam.videoHeight;
+  if (!vw || !vh || !stream) return;
+  const ta = S.fmt === "portrait" ? 9 / 16 : 16 / 9, sa = vw / vh;
+  const useCrop = Math.abs(sa - ta) > 0.06 && !!crop.captureStream;
+  stopCrop();
+  if (useCrop) {
+    let cw, ch;
+    if (sa > ta) { ch = vh; cw = vh * ta; } else { cw = vw; ch = vw / ta; }
+    const cx = (vw - cw) / 2, cy = (vh - ch) / 2;
+    const k = Math.min(1, (S.q === "1080" ? 1920 : 1280) / Math.max(cw, ch));
+    crop.width = Math.round(cw * k / 2) * 2; crop.height = Math.round(ch * k / 2) * 2;
+    const draw = () => {
+      try { cctx.drawImage(cam, cx, cy, cw, ch, 0, 0, crop.width, crop.height); } catch (e) {}
+      cropCb = cam.requestVideoFrameCallback ? cam.requestVideoFrameCallback(draw) : requestAnimationFrame(draw);
+    };
+    draw();
+    cropTrack = crop.captureStream(30).getVideoTracks()[0];
+    recStream = new MediaStream([cropTrack, ...stream.getAudioTracks()]);
+    frameW = crop.width; frameH = crop.height;
+  } else {
+    recStream = stream; frameW = vw; frameH = vh;
+  }
+  crop.style.display = useCrop ? "block" : "none";
+  crop.classList.toggle("mirror", S.facing === "user");
+  layoutGrid();
+}
+function layoutGrid() {
+  if (!frameW) return;
+  const W = innerWidth, H = innerHeight, k = Math.min(W / frameW, H / frameH);
+  const w = frameW * k, h = frameH * k;
+  Object.assign(grid.style, { left: (W - w) / 2 + "px", top: (H - h) / 2 + "px", width: w + "px", height: h + "px" });
+  grid.style.display = S.grid && !(rec && rec.state === "recording") ? "block" : "none";
+}
+cam.addEventListener("resize", setupFrame);
+addEventListener("resize", layoutGrid);
 async function lockScreen() { try { wake = await navigator.wakeLock?.request("screen"); } catch (e) {} }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && $("rec").classList.contains("on")) lockScreen(); });
 
@@ -329,7 +398,7 @@ $("back").addEventListener("click", () => {
 
 // ---------- prompter scrolling ----------
 const box = $("box"), txt = $("txt"), mark = $("mark");
-let pos = 0, running = false, last = 0, raf = 0;
+let pos = 0, running = false, last = 0, raf = 0, autoT = 0;
 
 function setupPrompt() {
   txt.textContent = S.script;
@@ -346,10 +415,18 @@ function tick(t) {
   const dt = last ? (t - last) / 1000 : 0; last = t;
   pos = Math.min(maxPos(), pos + S.speed * dt);
   render();
-  if (pos >= maxPos()) { stopScroll(); return; }
+  if (pos >= maxPos()) {
+    stopScroll();
+    // Script finished: stop recording by itself so you don't have to reach for the phone.
+    if (S.auto && rec && rec.state === "recording") {
+      toast("Script finished, stopping in 2 seconds");
+      autoT = setTimeout(() => { if (rec && rec.state === "recording") stopRec(); }, 2000);
+    }
+    return;
+  }
   raf = requestAnimationFrame(tick);
 }
-function startScroll() { if (running) return; running = true; last = 0; paused(false); raf = requestAnimationFrame(tick); }
+function startScroll() { clearTimeout(autoT); if (running) return; running = true; last = 0; paused(false); raf = requestAnimationFrame(tick); }
 function stopScroll() { running = false; cancelAnimationFrame(raf); paused(true); }
 function paused(p) { $("paused").style.display = p ? "block" : "none"; }
 const toggleScroll = () => running ? stopScroll() : startScroll();
@@ -382,7 +459,10 @@ document.addEventListener("keydown", e => {
 
 // ---------- recording ----------
 let rec = null, chunks = [], mime = "", t0 = 0, timer = 0, blob = null, url = "";
-const TYPES = ["video/mp4;codecs=avc1,mp4a", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
+// MP4 with AAC sound plays everywhere (iPhone, WhatsApp, editors). Plain "video/mp4" on Android Chrome
+// gives Opus sound inside MP4, which many players can't open, so it is the last resort.
+const TYPES = ["video/mp4;codecs=avc1.42E01F,mp4a.40.2", "video/mp4;codecs=avc1,mp4a.40.2", "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+  "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"];
 function pickMime() { if (!window.MediaRecorder) return null; for (const t of TYPES) { try { if (MediaRecorder.isTypeSupported(t)) return t; } catch (e) {} } return ""; }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -404,8 +484,8 @@ $("rbtn").addEventListener("click", async () => {
   if (S.cd) await countdown();
   chunks = [];
   try {
-    rec = new MediaRecorder(stream, { ...(m ? { mimeType: m } : {}), videoBitsPerSecond: S.q === "1080" ? 6e6 : 4e6 });
-  } catch (e) { rec = new MediaRecorder(stream); }
+    rec = new MediaRecorder(recStream || stream, { ...(m ? { mimeType: m } : {}), videoBitsPerSecond: S.q === "1080" ? 6e6 : 4e6, audioBitsPerSecond: 128000 });
+  } catch (e) { rec = new MediaRecorder(recStream || stream); }
   mime = rec.mimeType || m || "video/mp4";
   rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
   rec.onstop = finish;
@@ -414,11 +494,12 @@ $("rbtn").addEventListener("click", async () => {
   $("rbtn").classList.add("on"); $("rbtn").setAttribute("aria-label", "Stop recording");
   $("time").style.display = "block"; $("time").textContent = "00:00";
   timer = setInterval(() => { $("time").textContent = fmt((Date.now() - t0) / 1000); }, 250);
+  grid.style.display = "none";
   startScroll();
   busy = false;
 });
 function stopRec() {
-  clearInterval(timer);
+  clearInterval(timer); clearTimeout(autoT);
   stopScroll();
   $("rbtn").classList.remove("on"); $("rbtn").setAttribute("aria-label", "Start recording");
   $("time").style.display = "none";
