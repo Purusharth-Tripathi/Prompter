@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Prompter">
+<meta name="theme-color" content="#0b0d10">
+<title>Teleprompter</title>
+<style>
+:root{--bg:#0b0d10;--panel:#161a1f;--line:#2a3038;--ink:#f3f5f7;--mute:#9aa4af;--acc:#ff3b30;--hi:#ffd84a;--st:env(safe-area-inset-top);--sb:env(safe-area-inset-bottom)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-system,sans-serif;overflow:hidden}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--hi);outline-offset:2px}
+.view{position:fixed;inset:0;display:none}
+.view.on{display:flex}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* ---------- Editor ---------- */
+#edit{flex-direction:column;padding:calc(var(--st) + 16px) 16px calc(var(--sb) + 16px);gap:14px;overflow-y:auto;max-width:720px;margin:0 auto}
+#edit h1{margin:0;font-size:32px;line-height:1.05;font-weight:700;letter-spacing:-.02em}
+#edit .sub{margin:4px 0 0;color:var(--mute);font-size:14px}
+#script{flex:1 0 220px;width:100%;resize:none;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;font-size:17px;line-height:1.5}
+.note{font-size:13px;color:var(--mute);margin:-6px 0 0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.set{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.set label{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
+.set b{color:var(--ink);font-weight:600}
+input[type=range]{width:100%;accent-color:var(--hi);height:32px}
+.tog{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;font-size:15px}
+.tog input{width:22px;height:22px;accent-color:var(--hi)}
+.seg{display:flex;background:#0f1216;border-radius:10px;padding:3px;margin-top:6px}
+.seg button{flex:1;min-height:38px;border-radius:8px;font-size:14px;color:var(--mute)}
+.seg button.on{background:var(--line);color:var(--ink);font-weight:600}
+.go{min-height:56px;border-radius:16px;background:var(--acc);color:#fff;font-weight:700;font-size:18px;display:flex;align-items:center;justify-content:center;gap:10px}
+.go::before{content:"";width:14px;height:14px;border-radius:50%;background:#fff}
+#err{display:none;background:#3a1512;border:1px solid #7a2a22;border-radius:12px;padding:12px;font-size:14px}
+
+/* ---------- Recorder ---------- */
+#rec{background:#000}
+#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#cam.mirror{transform:scaleX(-1)}
+#box{position:absolute;left:0;right:0;top:0;overflow:hidden;padding-top:var(--st);
+  background:linear-gradient(rgba(0,0,0,.72),rgba(0,0,0,.6) 85%,rgba(0,0,0,0));touch-action:none}
+#txt{padding:12px 22px 60vh;font-weight:600;line-height:1.35;white-space:pre-wrap;will-change:transform;text-shadow:0 1px 3px #000}
+#txt.flip{transform-origin:center}
+#mark{position:absolute;left:6px;width:10px;height:0;border-top:10px solid transparent;border-bottom:10px solid transparent;border-left:12px solid var(--hi);pointer-events:none}
+#paused{position:absolute;right:12px;bottom:10px;font-size:12px;background:rgba(0,0,0,.6);padding:3px 8px;border-radius:99px;color:var(--hi);display:none}
+#hud{position:absolute;left:0;right:0;bottom:0;padding:16px 16px calc(var(--sb) + 18px);display:flex;align-items:center;justify-content:space-between;gap:10px;background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.65))}
+.rb{width:76px;height:76px;border-radius:50%;border:4px solid #fff;display:grid;place-items:center;flex:none}
+.rb i{width:56px;height:56px;border-radius:50%;background:var(--acc);transition:all .2s}
+.rb.on i{width:30px;height:30px;border-radius:7px}
+.side{display:flex;gap:8px;align-items:center;flex:1}
+.side.r{justify-content:flex-end}
+.ib{width:46px;height:46px;border-radius:50%;background:rgba(255,255,255,.16);display:grid;place-items:center;font-size:18px;font-weight:700;flex:none}
+#spd{font-size:13px;min-width:38px;text-align:center;font-variant-numeric:tabular-nums}
+#time{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--sb) + 104px);background:var(--acc);color:#fff;font-weight:700;font-size:14px;padding:3px 10px;border-radius:99px;display:none;font-variant-numeric:tabular-nums}
+#count{position:absolute;inset:0;display:none;place-items:center;font-size:140px;font-weight:700;color:#fff;text-shadow:0 4px 20px #000;pointer-events:none}
+
+/* ---------- Review ---------- */
+#rev{flex-direction:column;background:#000;padding:calc(var(--st) + 10px) 12px calc(var(--sb) + 14px);gap:12px}
+#play{flex:1;width:100%;min-height:0;background:#000;border-radius:12px}
+#rev .row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+#rev .row button{min-height:50px;border-radius:14px;background:var(--panel);border:1px solid var(--line);font-weight:600;font-size:15px}
+#rev .row .pri{background:var(--ink);color:#000;border:0}
+#meta{font-size:13px;color:var(--mute);text-align:center}
+#toast{position:fixed;left:50%;bottom:calc(var(--sb) + 90px);transform:translateX(-50%);background:var(--ink);color:#000;font-weight:600;font-size:14px;padding:10px 16px;border-radius:99px;display:none;z-index:9;max-width:90vw;text-align:center}
+
+/* ---------- Permission screen ---------- */
+#perm{flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:calc(var(--st) + 24px) 28px calc(var(--sb) + 24px);gap:16px}
+#perm .ic{width:96px;height:96px;border-radius:28px;background:var(--panel);border:1px solid var(--line);display:grid;place-items:center}
+#perm h2{margin:0;font-size:28px;line-height:1.1}
+#perm p{margin:0;color:var(--mute);max-width:34ch}
+#perm ol{margin:0;padding-left:1.2em;text-align:left;color:var(--ink);font-size:15px;display:none}
+#perm .go{width:100%;max-width:360px}
+#perm .go::before{display:none}
+#permSkip{color:var(--mute);font-size:14px;min-height:44px}
+</style>
+</head>
+<body>
+
+<!-- ======== Camera & mic access ======== -->
+<section id="perm" class="view">
+  <div class="ic"><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#ffd84a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10l4.5-2.5v9L15 14"/><rect x="3" y="6" width="12" height="12" rx="2.5"/></svg></div>
+  <h2 id="permT">Camera and microphone</h2>
+  <p id="permP">Prompter records you on video while your script scrolls beside the lens. It needs access to your camera and microphone. Nothing leaves your phone.</p>
+  <ol id="permSteps"></ol>
+  <button class="go" id="permBtn">Allow access</button>
+  <button id="permSkip">Not now</button>
+</section>
+<div id="toast" role="status"></div>
+
+<!-- ======== Script editor ======== -->
+<section id="edit" class="view on">
+  <div>
+    <h1>Teleprompter</h1>
+    <p class="sub">Write or paste your script, set the scroll, then record. Your script scrolls near the camera so you look into the lens.</p>
+  </div>
+  <div id="err"></div>
+  <textarea id="script" aria-label="Script" spellcheck="true"></textarea>
+  <p class="note" id="wc"></p>
+
+  <div class="grid">
+    <div class="set"><label for="size">Text size <b id="sizeV"></b></label><input id="size" type="range" min="20" max="72" step="1"></div>
+    <div class="set"><label for="speed">Scroll speed <b id="speedV"></b></label><input id="speed" type="range" min="10" max="200" step="5"></div>
+    <div class="set"><label for="hgt">Prompt area <b id="hgtV"></b></label><input id="hgt" type="range" min="20" max="70" step="5"></div>
+    <div class="set">
+      <label>Camera</label>
+      <div class="seg" id="camSeg"><button data-v="user">Front</button><button data-v="environment">Back</button></div>
+    </div>
+    <div class="set">
+      <label>Quality</label>
+      <div class="seg" id="qSeg"><button data-v="720">720p</button><button data-v="1080">1080p</button></div>
+    </div>
+    <div class="set">
+      <div class="tog"><label for="cd" style="color:var(--ink);font-size:15px">3-sec countdown</label><input id="cd" type="checkbox"></div>
+      <div class="tog"><label for="flip" style="color:var(--ink);font-size:15px">Mirror text (rig)</label><input id="flip" type="checkbox"></div>
+    </div>
+  </div>
+
+  <button class="go" id="open">Open camera</button>
+</section>
+
+<!-- ======== Recorder ======== -->
+<section id="rec" class="view">
+  <video id="cam" playsinline autoplay muted></video>
+  <div id="box"><div id="txt"></div><div id="mark"></div><span id="paused">Paused · tap to scroll</span></div>
+  <div id="count"></div>
+  <div id="time">00:00</div>
+  <div id="hud">
+    <div class="side">
+      <button class="ib" id="back" aria-label="Back to script">✕</button>
+      <button class="ib" id="flipCam" aria-label="Switch camera">⟲</button>
+    </div>
+    <button class="rb" id="rbtn" aria-label="Start recording"><i></i></button>
+    <div class="side r">
+      <button class="ib" id="slow" aria-label="Slower">−</button>
+      <span id="spd"></span>
+      <button class="ib" id="fast" aria-label="Faster">+</button>
+    </div>
+  </div>
+</section>
+
+<!-- ======== Review ======== -->
+<section id="rev" class="view">
+  <video id="play" playsinline controls></video>
+  <div id="meta"></div>
+  <div class="row">
+    <button id="retake">Retake</button>
+    <button id="dl">Download</button>
+    <button id="share" class="pri">Save / Share</button>
+  </div>
+</section>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const SAMPLE = "Hi everyone, and welcome.\n\nToday I want to walk you through three ideas that changed how our team works.\n\nFirst, start with the customer problem, not the technology.\n\nSecond, ship something small every week, and learn from it.\n\nThird, measure what matters, and ignore the rest.\n\nLet's take each one in turn.\n\n(Sample script — replace it with your own.)";
+
+// ---------- settings ----------
+const DEF = {script: SAMPLE, size: 36, speed: 45, hgt: 40, facing: "user", q: "1080", cd: true, flip: false};
+let S = {...DEF};
+try { Object.assign(S, JSON.parse(localStorage.getItem("tp.v1") || "{}")); } catch (e) {}
+const save = () => { try { localStorage.setItem("tp.v1", JSON.stringify(S)); } catch (e) {} };
+
+const script = $("script"), size = $("size"), speed = $("speed"), hgt = $("hgt"), cd = $("cd"), flip = $("flip");
+script.value = S.script; size.value = S.size; speed.value = S.speed; hgt.value = S.hgt; cd.checked = S.cd; flip.checked = S.flip;
+
+function wordCount() {
+  const w = (script.value.match(/\S+/g) || []).length;
+  const mins = w / 140;
+  $("wc").textContent = w + " words · about " + (mins < 1 ? Math.max(1, Math.round(mins * 60)) + " sec" : mins.toFixed(1) + " min") + " at a natural pace";
+}
+function labels() {
+  $("sizeV").textContent = S.size + "px";
+  $("speedV").textContent = S.speed;
+  $("hgtV").textContent = S.hgt + "%";
+  $("spd").textContent = S.speed;
+}
+function seg(el, key) {
+  const paint = () => el.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.v === S[key]));
+  el.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; S[key] = b.dataset.v; save(); paint(); });
+  paint();
+}
+seg($("camSeg"), "facing"); seg($("qSeg"), "q");
+script.addEventListener("input", () => { S.script = script.value; save(); wordCount(); });
+size.addEventListener("input", () => { S.size = +size.value; save(); labels(); });
+speed.addEventListener("input", () => { S.speed = +speed.value; save(); labels(); });
+hgt.addEventListener("input", () => { S.hgt = +hgt.value; save(); labels(); });
+cd.addEventListener("change", () => { S.cd = cd.checked; save(); });
+flip.addEventListener("change", () => { S.flip = flip.checked; save(); });
+wordCount(); labels();
+
+// ---------- views ----------
+const show = id => document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === id));
+function showErr(msg) { const e = $("err"); e.textContent = msg; e.style.display = msg ? "block" : "none"; }
+let toastT = 0;
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(toastT); toastT = setTimeout(() => { t.style.display = "none"; }, 3500); }
+
+// ---------- native app bridge (Capacitor) ----------
+const CAP = window.Capacitor;
+const NATIVE = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
+const P = NATIVE ? CAP.Plugins : {};
+const OS = NATIVE ? CAP.getPlatform() : "web";
+const flag = (k, v) => { try { if (v === undefined) return localStorage.getItem(k) === "1"; localStorage.setItem(k, v ? "1" : "0"); } catch (e) { return false; } };
+
+// ---------- camera & microphone permission ----------
+let permMode = "ask";
+async function probe() {
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    s.getTracks().forEach(t => t.stop());
+    return "granted";
+  } catch (e) {
+    return (e.name === "NotAllowedError" || e.name === "SecurityError") ? "denied" : "error";
+  }
+}
+function permScreen(mode) {
+  permMode = mode;
+  const steps = $("permSteps");
+  if (mode === "denied") {
+    $("permT").textContent = "Access is turned off";
+    $("permP").textContent = "Prompter can't use the camera or microphone. Turn them on in Settings. It takes a few seconds:";
+    const s = OS === "ios"
+      ? ["Tap Open Settings below", "Switch on Camera and Microphone", "Come back to Prompter"]
+      : ["Tap Open Settings below", "Tap Permissions", "Set Camera and Microphone to Allow", "Come back to Prompter"];
+    steps.innerHTML = s.map(x => "<li>" + x + "</li>").join("");
+    steps.style.display = "block";
+    $("permBtn").textContent = "Open Settings";
+    $("permSkip").textContent = OS === "android" ? "Try again" : "Not now";
+  } else {
+    $("permT").textContent = "Camera and microphone";
+    $("permP").textContent = "Prompter records you on video while your script scrolls beside the lens. It needs access to your camera and microphone. Nothing leaves your phone.";
+    steps.style.display = "none";
+    $("permBtn").textContent = "Allow access";
+    $("permSkip").textContent = "Not now";
+  }
+  show("perm");
+}
+async function askAccess() {
+  const r = await probe();
+  if (r === "granted") { flag("tp.ok", true); show("edit"); toast("You're all set. Camera and microphone are on."); }
+  else if (r === "denied") { flag("tp.ok", false); permScreen("denied"); }
+  else { show("edit"); showErr("This phone's camera couldn't be started. Close other camera apps and try again."); }
+}
+$("permBtn").addEventListener("click", async () => {
+  if (permMode === "denied") {
+    try { await P.NativeSettings.open({ optionAndroid: "application_details", optionIOS: "app" }); }
+    catch (e) { toast("Open Settings › Apps › Prompter › Permissions"); }
+  } else askAccess();
+});
+$("permSkip").addEventListener("click", () => {
+  if (permMode === "denied" && OS === "android") askAccess(); else show("edit");
+});
+if (NATIVE) {
+  // Coming back from Settings: check again and carry on if access is now on.
+  P.App?.addListener("appStateChange", async ({ isActive }) => {
+    if (isActive && $("perm").classList.contains("on") && permMode === "denied") {
+      if (await probe() === "granted") { flag("tp.ok", true); show("edit"); toast("Access is on. You're ready to record."); }
+    }
+  });
+  // Android back button
+  P.App?.addListener("backButton", () => {
+    if ($("rec").classList.contains("on")) $("back").click();
+    else if ($("rev").classList.contains("on")) { $("play").pause(); show("edit"); }
+    else if ($("perm").classList.contains("on")) show("edit");
+    else P.App.minimizeApp?.();
+  });
+  if (!flag("tp.ok")) permScreen("ask");
+  $("dl").textContent = "Save to Files";
+}
+
+// ---------- camera ----------
+const cam = $("cam");
+let stream = null, wake = null;
+
+async function startCam() {
+  stopCam();
+  const hi = S.q === "1080";
+  const portrait = innerHeight > innerWidth;
+  const W = hi ? 1920 : 1280, H = hi ? 1080 : 720;
+  stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: S.facing, width: { ideal: portrait ? H : W }, height: { ideal: portrait ? W : H }, frameRate: { ideal: 30 } },
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+  });
+  cam.srcObject = stream;
+  cam.classList.toggle("mirror", S.facing === "user");
+  try { await cam.play(); } catch (e) {}
+}
+function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
+async function lockScreen() { try { wake = await navigator.wakeLock?.request("screen"); } catch (e) {} }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && $("rec").classList.contains("on")) lockScreen(); });
+
+$("open").addEventListener("click", async () => {
+  showErr("");
+  if (!NATIVE && (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)) {
+    showErr("The camera only works when this page is opened over https:// in Safari or Chrome. Host the file (e.g. Netlify Drop or GitHub Pages) and open that link on your phone.");
+    return;
+  }
+  if (!S.script.trim()) { showErr("Add a script first."); return; }
+  try {
+    await startCam();
+    setupPrompt();
+    show("rec");
+    lockScreen();
+  } catch (e) {
+    if (NATIVE && e.name === "NotAllowedError") { flag("tp.ok", false); permScreen("denied"); return; }
+    showErr("Couldn't open the camera: " + (e.name === "NotAllowedError" ? "permission was denied. Allow camera and microphone for this site in your browser settings." : e.message || e.name));
+  }
+});
+$("flipCam").addEventListener("click", async () => {
+  if (rec && rec.state === "recording") return;
+  S.facing = S.facing === "user" ? "environment" : "user"; save();
+  document.querySelectorAll("#camSeg button").forEach(b => b.classList.toggle("on", b.dataset.v === S.facing));
+  try { await startCam(); } catch (e) {}
+});
+$("back").addEventListener("click", () => {
+  if (rec && rec.state === "recording") stopRec();
+  stopScroll(); stopCam(); try { wake?.release(); } catch (e) {}
+  show("edit");
+});
+
+// ---------- prompter scrolling ----------
+const box = $("box"), txt = $("txt"), mark = $("mark");
+let pos = 0, running = false, last = 0, raf = 0;
+
+function setupPrompt() {
+  txt.textContent = S.script;
+  txt.style.fontSize = S.size + "px";
+  box.style.height = S.hgt + "%";
+  pos = 0; render(); paused(true);
+  // reading line ~ 1/3 into the prompt area
+  requestAnimationFrame(() => { mark.style.top = (box.clientHeight * 0.33) + "px"; });
+}
+function maxPos() { return Math.max(0, txt.scrollHeight - box.clientHeight * 0.4); }
+function render() { txt.style.transform = "translateY(" + (-pos) + "px)" + (S.flip ? " scaleX(-1)" : ""); }
+function tick(t) {
+  if (!running) return;
+  const dt = last ? (t - last) / 1000 : 0; last = t;
+  pos = Math.min(maxPos(), pos + S.speed * dt);
+  render();
+  if (pos >= maxPos()) { stopScroll(); return; }
+  raf = requestAnimationFrame(tick);
+}
+function startScroll() { if (running) return; running = true; last = 0; paused(false); raf = requestAnimationFrame(tick); }
+function stopScroll() { running = false; cancelAnimationFrame(raf); paused(true); }
+function paused(p) { $("paused").style.display = p ? "block" : "none"; }
+const toggleScroll = () => running ? stopScroll() : startScroll();
+
+// tap to pause/resume, drag to reposition
+let dragY = null, moved = false;
+box.addEventListener("pointerdown", e => { dragY = e.clientY; moved = false; box.setPointerCapture(e.pointerId); });
+box.addEventListener("pointermove", e => {
+  if (dragY === null) return;
+  const d = e.clientY - dragY;
+  if (Math.abs(d) > 4) moved = true;
+  if (moved) { pos = Math.max(0, Math.min(maxPos(), pos - d)); dragY = e.clientY; render(); }
+});
+box.addEventListener("pointerup", () => { if (!moved) toggleScroll(); dragY = null; });
+box.addEventListener("pointercancel", () => { dragY = null; });
+
+function nudgeSpeed(d) { S.speed = Math.max(10, Math.min(200, S.speed + d)); speed.value = S.speed; save(); labels(); }
+$("slow").addEventListener("click", () => nudgeSpeed(-5));
+$("fast").addEventListener("click", () => nudgeSpeed(5));
+
+// keyboard / Bluetooth remote
+document.addEventListener("keydown", e => {
+  if (!$("rec").classList.contains("on")) return;
+  if (e.key === " " || e.key === "Enter" || e.key === "PageDown") { e.preventDefault(); toggleScroll(); }
+  else if (e.key === "PageUp") { e.preventDefault(); pos = Math.max(0, pos - S.size * 3); render(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); nudgeSpeed(5); }
+  else if (e.key === "ArrowDown") { e.preventDefault(); nudgeSpeed(-5); }
+  else if (e.key === "r" || e.key === "R") { $("rbtn").click(); }
+});
+
+// ---------- recording ----------
+let rec = null, chunks = [], mime = "", t0 = 0, timer = 0, blob = null, url = "";
+const TYPES = ["video/mp4;codecs=avc1,mp4a", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
+function pickMime() { if (!window.MediaRecorder) return null; for (const t of TYPES) { try { if (MediaRecorder.isTypeSupported(t)) return t; } catch (e) {} } return ""; }
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function countdown() {
+  const c = $("count"); c.style.display = "grid";
+  for (const n of [3, 2, 1]) { c.textContent = n; await sleep(1000); }
+  c.style.display = "none";
+}
+const fmt = s => String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+
+let busy = false;
+$("rbtn").addEventListener("click", async () => {
+  if (busy) return;
+  if (rec && rec.state === "recording") { stopRec(); return; }
+  const m = pickMime();
+  if (m === null) { alertBox("This browser can't record video. Use Safari on iPhone (iOS 14.3+) or Chrome on Android."); return; }
+  busy = true;
+  stopScroll(); pos = 0; render();
+  if (S.cd) await countdown();
+  chunks = [];
+  try {
+    rec = new MediaRecorder(stream, { ...(m ? { mimeType: m } : {}), videoBitsPerSecond: S.q === "1080" ? 6e6 : 4e6 });
+  } catch (e) { rec = new MediaRecorder(stream); }
+  mime = rec.mimeType || m || "video/mp4";
+  rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  rec.onstop = finish;
+  rec.start(1000);
+  t0 = Date.now();
+  $("rbtn").classList.add("on"); $("rbtn").setAttribute("aria-label", "Stop recording");
+  $("time").style.display = "block"; $("time").textContent = "00:00";
+  timer = setInterval(() => { $("time").textContent = fmt((Date.now() - t0) / 1000); }, 250);
+  startScroll();
+  busy = false;
+});
+function stopRec() {
+  clearInterval(timer);
+  stopScroll();
+  $("rbtn").classList.remove("on"); $("rbtn").setAttribute("aria-label", "Start recording");
+  $("time").style.display = "none";
+  if (rec && rec.state !== "inactive") rec.stop();
+}
+function finish() {
+  blob = new Blob(chunks, { type: mime.split(";")[0] });
+  if (url) URL.revokeObjectURL(url);
+  url = URL.createObjectURL(blob);
+  const p = $("play"); p.src = url;
+  $("meta").textContent = fmt((Date.now() - t0) / 1000) + " · " + (blob.size / 1048576).toFixed(1) + " MB · " + ext().toUpperCase();
+  stopCam();
+  show("rev");
+}
+function ext() { return blob && blob.type.includes("webm") ? "webm" : "mp4"; }
+function fname() {
+  const d = new Date(), p = n => String(n).padStart(2, "0");
+  return "video-" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" + p(d.getHours()) + p(d.getMinutes()) + "." + ext();
+}
+function alertBox(msg) { stopCam(); show("edit"); showErr(msg); }
+
+// ---------- review ----------
+function b64of(b) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = rej; r.readAsDataURL(b); });
+}
+// Write the video to the phone in 3 MB pieces so long takes don't run out of memory.
+async function writeNative(dir) {
+  const name = fname(), CH = 3 * 1024 * 1024;
+  for (let i = 0; i < blob.size; i += CH) {
+    const data = await b64of(blob.slice(i, i + CH));
+    if (i === 0) await P.Filesystem.writeFile({ path: name, data, directory: dir, recursive: true });
+    else await P.Filesystem.appendFile({ path: name, data, directory: dir });
+  }
+  return (await P.Filesystem.getUri({ path: name, directory: dir })).uri;
+}
+let saving = false;
+async function nativeShare() {
+  if (saving || !blob || !blob.size) return;
+  saving = true; toast("Preparing video…");
+  try {
+    const uri = await writeNative("CACHE");
+    $("toast").style.display = "none";
+    await P.Share.share({ files: [uri], dialogTitle: "Save or share video" });
+  } catch (e) {
+    if (!/cancel/i.test(e?.message || "")) toast("Couldn't share: " + (e?.message || e));
+  } finally { saving = false; }
+}
+async function nativeSave() {
+  if (saving || !blob || !blob.size) return;
+  saving = true; toast("Saving…");
+  try {
+    await writeNative("DOCUMENTS");
+    toast(OS === "ios" ? "Saved to Files › On My iPhone › Prompter" : "Saved to your Documents folder");
+  } catch (e) { toast("Couldn't save here. Use Save / Share instead."); }
+  finally { saving = false; }
+}
+$("share").addEventListener("click", async () => {
+  if (NATIVE) return nativeShare();
+  const f = new File([blob], fname(), { type: blob.type });
+  if (navigator.canShare && navigator.canShare({ files: [f] })) {
+    try { await navigator.share({ files: [f], title: "Teleprompter video" }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  download();
+});
+function download() { const a = document.createElement("a"); a.href = url; a.download = fname(); document.body.appendChild(a); a.click(); a.remove(); }
+$("dl").addEventListener("click", () => NATIVE ? nativeSave() : download());
+$("retake").addEventListener("click", async () => {
+  $("play").pause();
+  try { await startCam(); setupPrompt(); show("rec"); lockScreen(); } catch (e) { alertBox("Couldn't reopen the camera: " + (e.message || e.name)); }
+});
+}
+</script>
+</body>
+</html>
